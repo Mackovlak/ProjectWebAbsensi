@@ -33,7 +33,7 @@ function laporanKaryawan($conn, $cabang_id, $status) {
 }
 
 function laporanAbsensiLog($conn, $cabang_id, $start_date, $end_date) {
-    $query = "SELECT a.*, COALESCE(k.nama_karyawan, CONCAT('Karyawan Dihapus (', a.id_karyawan, ')')) as nama_lengkap, k.id_cabang, c.nama_cabang, TIMESTAMPDIFF(MINUTE, a.jam_masuk, a.jam_pulang) AS durasi_menit
+    $query = "SELECT a.*, COALESCE(k.nama_karyawan, CONCAT('Karyawan Dihapus (', a.id_karyawan, ')')) as nama_lengkap, k.id_cabang, c.nama_cabang, TIMESTAMPDIFF(MINUTE, a.jam_masuk, a.jam_pulang) AS durasi_menit, " . sqlLemburDisetujui('a') . " AS lembur_disetujui
               FROM absensi a 
               LEFT JOIN karyawan k ON a.id_karyawan = k.id_karyawan 
               LEFT JOIN cabang c ON k.id_cabang = c.id
@@ -68,20 +68,8 @@ function laporanAbsensiStatistik($conn, $cabang_id, $start_date, $end_date) {
                   )
                   THEN 1 ELSE 0 
               END) as total_setengah_hari,
-              SUM(CASE 
-                  WHEN a.jam_pulang IS NOT NULL AND a.jam_pulang != '00:00:00'
-                  AND TIMESTAMPDIFF(MINUTE, a.jam_masuk, a.jam_pulang) >= 330
-                  -- Lembur hanya dihitung bila tanggalnya tercakup izin lembur berstatus Disetujui
-                  AND EXISTS (SELECT 1 FROM pengajuan_lembur pl WHERE pl.id_karyawan = a.id_karyawan
-                      AND pl.status = 'Disetujui' AND a.tanggal BETWEEN pl.tanggal_mulai AND pl.tanggal_selesai)
-                  AND a.jam_pulang > (
-                      SELECT jk.jam_pulang FROM jam_kerja jk WHERE jk.id_cabang = k.id_cabang
-                      ORDER BY ABS(TIMESTAMPDIFF(MINUTE, a.jam_masuk, jk.jam_masuk_akhir)) ASC LIMIT 1
-                  )
-                  THEN 
-                      CASE WHEN (TIME_TO_SEC(a.jam_pulang) - TIME_TO_SEC((SELECT jk.jam_pulang FROM jam_kerja jk WHERE jk.id_cabang = k.id_cabang ORDER BY ABS(TIMESTAMPDIFF(MINUTE, a.jam_masuk, jk.jam_masuk_akhir)) ASC LIMIT 1))) < 2100 THEN 0.5 ELSE 1 END
-                  ELSE 0 
-              END) as total_overtime,
+              -- Lembur: hanya tanggal ber-izin lembur Disetujui, dihitung mulai jam pulang shift / 18:00 (lihat lembur_functions.php)
+              SUM(" . sqlPoinOvertime() . ") as total_overtime,
               SUM(CASE WHEN DAYOFWEEK(a.tanggal) IN ($mysql_dow_overtime) AND a.keterangan = 'Hadir' THEN 1 ELSE 0 END) as total_minggu,
               SUM(CASE WHEN a.keterangan = 'OFF' THEN 1 ELSE 0 END) as total_off,
               SUM(CASE WHEN a.keterangan = 'Sakit' THEN 1 ELSE 0 END) as total_sakit,
@@ -193,7 +181,7 @@ function laporanStatusPulang($row, $all_shifts) {
         if ($durasi_menit !== null && $durasi_menit > 0) {
             if ($durasi_menit < 330) {
                 $status_pulang = 'Setengah Hari';
-            } elseif (!empty($jam_pulang_standar) && strtotime($row['jam_pulang']) > strtotime($jam_pulang_standar)) {
+            } elseif (isPulangLembur($row['jam_pulang'], $jam_pulang_standar, $row['lembur_disetujui'] ?? 0)) {
                 $status_pulang = 'Over Time';
             } else {
                 $status_pulang = 'Normal';

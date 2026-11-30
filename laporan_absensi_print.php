@@ -238,7 +238,7 @@ if ($tipe === 'statistik_karyawan' && !empty($user_id)) {
             if (empty($user_id)) {
                 echo "<div class='text-center py-16'><i class='fa-solid fa-users-slash text-4xl text-gray-300 mb-3'></i><p class='text-gray-500 font-medium'>Silakan pilih karyawan terlebih dahulu di halaman sebelumnya.</p></div>";
             } else {
-                $query = "SELECT a.tanggal, a.keterangan, a.status_masuk, a.jam_masuk, a.jam_pulang, TIMESTAMPDIFF(MINUTE, a.jam_masuk, a.jam_pulang) AS durasi_menit, k.id_cabang FROM absensi a JOIN karyawan k ON a.id_karyawan = k.id_karyawan WHERE a.id_karyawan = ? AND a.tanggal BETWEEN ? AND ? ORDER BY a.tanggal ASC";
+                $query = "SELECT a.tanggal, a.keterangan, a.status_masuk, a.jam_masuk, a.jam_pulang, TIMESTAMPDIFF(MINUTE, a.jam_masuk, a.jam_pulang) AS durasi_menit, " . sqlLemburDisetujui('a') . " AS lembur_disetujui, k.id_cabang FROM absensi a JOIN karyawan k ON a.id_karyawan = k.id_karyawan WHERE a.id_karyawan = ? AND a.tanggal BETWEEN ? AND ? ORDER BY a.tanggal ASC";
                 $stmt = $conn->prepare($query);
                 $stmt->bind_param("iss", $user_id, $start_date, $end_date);
                 $stmt->execute();
@@ -278,7 +278,7 @@ if ($tipe === 'statistik_karyawan' && !empty($user_id)) {
                             if ($durasi_menit !== null && $durasi_menit > 0) {
                                 if ($durasi_menit < 330) {
                                     $status_pulang = 'Setengah Hari';
-                                } elseif (!empty($jam_pulang_standar) && strtotime($row['jam_pulang']) > strtotime($jam_pulang_standar)) {
+                                } elseif (isPulangLembur($row['jam_pulang'], $jam_pulang_standar, $row['lembur_disetujui'] ?? 0)) {
                                     $status_pulang = 'Overtime';
                                 }
                             }

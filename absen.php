@@ -80,15 +80,12 @@ if ($result_check->num_rows > 0) {
                 $stmt_jam->execute();
                 $jam_kerja = $stmt_jam->get_result()->fetch_assoc();
 
-                if ($jam_kerja && !empty($jam_kerja['jam_pulang_standar'])) {
-                    if (strtotime($absen_hari_ini['jam_pulang']) > strtotime($jam_kerja['jam_pulang_standar'])) {
-                        $status_pulang = 'Overtime';
-                    } else {
-                        $status_pulang = 'Normal';
-                    }
-                } else {
-                    $status_pulang = 'Normal';
-                }
+                // Pulang lewat jam shift baru disebut Overtime kalau hari ini
+                // punya izin lembur Disetujui dan lewat jam mulai lembur (18:00).
+                $lembur_hari_ini = getLemburDisetujui($conn, $id_karyawan, $today) !== null;
+                $jam_pulang_shift = ($jam_kerja && !empty($jam_kerja['jam_pulang_standar'])) ? $jam_kerja['jam_pulang_standar'] : null;
+                $status_pulang = isPulangLembur($absen_hari_ini['jam_pulang'], $jam_pulang_shift, $lembur_hari_ini)
+                    ? 'Overtime' : 'Normal';
                 $stmt_jam->close();
             }
         }

@@ -94,7 +94,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         $stmt_shifts->close();
 
         $sql = "SELECT a.id_karyawan, a.tanggal, a.jam_masuk, a.jam_pulang, a.keterangan,
-                       a.status_masuk, a.menit_terlambat, a.dikonversi_izin_setengah_hari, k.nama_karyawan
+                       a.status_masuk, a.menit_terlambat, a.dikonversi_izin_setengah_hari, k.nama_karyawan,
+                       " . sqlLemburDisetujui('a') . " AS lembur_disetujui
                 FROM absensi a
                 JOIN karyawan k ON a.id_karyawan = k.id_karyawan
                 WHERE k.id_cabang = ?
@@ -178,10 +179,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
                         if ($jam_pulang) {
                             $selisih_pulang = (int)round((strtotime($jam_pulang) - strtotime($shift['jam_pulang'])) / 60);
-                            if ($selisih_pulang > 0) {
-                                $overtime_after = formatDurasiMenit($selisih_pulang);
-                            } elseif ($selisih_pulang < 0) {
+                            if ($selisih_pulang < 0) {
                                 $early_out = formatDurasiMenit(abs($selisih_pulang));
+                            }
+                            // Overtime hanya untuk hari ber-izin lembur Disetujui, dan
+                            // dihitung dari jam mulai lembur (paling cepat 18:00) -
+                            // pulang telat tanpa izin lembur bukan overtime.
+                            if (isPulangLembur($jam_pulang, $shift['jam_pulang'], $row['lembur_disetujui'])) {
+                                $menit_lembur = (int)round((strtotime($jam_pulang) - strtotime(jamMulaiLembur($shift['jam_pulang']))) / 60);
+                                $overtime_after = formatDurasiMenit($menit_lembur);
                             }
                         }
                     }

@@ -228,7 +228,7 @@ if ($boleh_tugaskan) {
             </div>
             <div>
                 <label class="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">Jam Mulai</label>
-                <input type="time" name="jam_mulai" id="tugas-jam-mulai" required value="17:00"
+                <input type="time" name="jam_mulai" id="tugas-jam-mulai" required value="<?php echo substr(LEMBUR_JAM_MULAI_MIN, 0, 5); ?>" min="<?php echo substr(LEMBUR_JAM_MULAI_MIN, 0, 5); ?>"
                        class="w-full px-4 py-2.5 rounded-xl border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 text-slate-800 dark:text-white text-sm focus:ring-2 focus:ring-amber-500 focus:border-transparent outline-none transition">
             </div>
             <div>

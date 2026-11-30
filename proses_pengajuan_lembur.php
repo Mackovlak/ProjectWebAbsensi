@@ -314,6 +314,10 @@ if (isset($_POST['tugaskan_lembur'])) {
     if ($jam_selesai <= $jam_mulai) {
         selesai("❌ Jam selesai lembur harus setelah jam mulai (lembur melewati tengah malam belum didukung).", false);
     }
+    $jam_mulai_min = substr(LEMBUR_JAM_MULAI_MIN, 0, 5);
+    if ($jam_mulai < $jam_mulai_min) {
+        selesai("❌ Lembur paling cepat dimulai jam {$jam_mulai_min}.", false);
+    }
     $jam_mulai_db   = $jam_mulai . ':00';
     $jam_selesai_db = $jam_selesai . ':00';
 

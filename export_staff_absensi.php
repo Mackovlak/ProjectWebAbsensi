@@ -333,7 +333,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                                 TIMESTAMPDIFF(MINUTE, a.jam_masuk, a.jam_pulang) AS durasi_menit,
                                 (SELECT MAX(jam_pulang) FROM jam_kerja jk 
                                  JOIN karyawan k2 ON jk.id_cabang = k2.id_cabang 
-                                 WHERE k2.id_karyawan = a.id_karyawan) as max_jam_pulang
+                                 WHERE k2.id_karyawan = a.id_karyawan) as max_jam_pulang,
+                                " . sqlLemburDisetujui('a') . " AS lembur_disetujui
                                 FROM absensi a
                                 WHERE a.id_karyawan = ? 
                                 AND a.tanggal BETWEEN ? AND ?
@@ -367,12 +368,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
                                             $total_setengah_hari++;
                                         } 
                                         // Kemudian cek Overtime
-                                        elseif (!empty($row['max_jam_pulang']) && strtotime($row['jam_pulang']) > strtotime($row['max_jam_pulang'])) {
+                                        elseif (isPulangLembur($row['jam_pulang'], $row['max_jam_pulang'], $row['lembur_disetujui'])) {
                                             $status_pulang = 'Overtime';
                                             $status_pulang_text = 'Overtime';
                                             $status_pulang_color = '#ffd700';
                                             
-                                            $selisih_menit = round((strtotime($row['jam_pulang']) - strtotime($row['max_jam_pulang'])) / 60);
+                                            $selisih_menit = round((strtotime($row['jam_pulang']) - strtotime(jamMulaiLembur($row['max_jam_pulang']))) / 60);
                                             if ($selisih_menit < 35) {
                                                 $total_overtime += 0.5;
                                             } else {

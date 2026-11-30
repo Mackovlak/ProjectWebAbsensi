@@ -9,7 +9,7 @@ $id_karyawan_staff = $_SESSION['id_karyawan'];
 
 // Query
 $sql_absensi = "SELECT a.*, k.nama_karyawan, 
-                TIMESTAMPDIFF(MINUTE, a.jam_masuk, a.jam_pulang) AS durasi_menit,
+                TIMESTAMPDIFF(MINUTE, a.jam_masuk, a.jam_pulang) AS durasi_menit, " . sqlLemburDisetujui('a') . " AS lembur_disetujui,
                 (SELECT MAX(jam_pulang) FROM jam_kerja WHERE id_cabang = k.id_cabang) AS jam_pulang_standar
                 FROM absensi a 
                 JOIN karyawan k ON a.id_karyawan = k.id_karyawan
@@ -145,7 +145,7 @@ $csrf_token = generateCSRFToken();
                     $durasi_menit = $row['durasi_menit'];
                     if ($durasi_menit !== NULL && $durasi_menit > 0) {
                         if ($durasi_menit < 330) $status_pulang = 'Setengah Hari';
-                        elseif (!empty($jam_pulang_standar) && strtotime($row['jam_pulang']) > strtotime($jam_pulang_standar)) $status_pulang = 'Over Time';
+                        elseif (isPulangLembur($row['jam_pulang'], $jam_pulang_standar, $row['lembur_disetujui'] ?? 0)) $status_pulang = 'Over Time';
                         else $status_pulang = 'Normal';
                     }
                 } else if ($row['keterangan'] == 'Hadir' && strtotime($row['tanggal']) < strtotime('today')) {
@@ -258,7 +258,7 @@ $csrf_token = generateCSRFToken();
                             $durasi_menit = $row['durasi_menit'];
                             if ($durasi_menit !== NULL && $durasi_menit > 0) {
                                 if ($durasi_menit < 330) $status_pulang = 'Setengah Hari';
-                                elseif (!empty($jam_pulang_standar) && strtotime($row['jam_pulang']) > strtotime($jam_pulang_standar)) $status_pulang = 'Over Time';
+                                elseif (isPulangLembur($row['jam_pulang'], $jam_pulang_standar, $row['lembur_disetujui'] ?? 0)) $status_pulang = 'Over Time';
                                 else $status_pulang = 'Normal';
                             }
                         } else if ($row['keterangan'] == 'Hadir' && strtotime($row['tanggal']) < strtotime('today')) {

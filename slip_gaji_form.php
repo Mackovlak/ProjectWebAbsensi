@@ -56,20 +56,8 @@ $sql_absensi = "SELECT
         THEN a.id
     END) as total_setengah_hari,
     COUNT(DISTINCT CASE WHEN a.keterangan IN ('Hadir', 'Dinas Luar') AND a.status_masuk = 'Terlambat' THEN a.id END) as total_terlambat,
-    SUM(CASE 
-        WHEN a.jam_pulang IS NOT NULL AND a.jam_pulang != '00:00:00'
-        AND TIMESTAMPDIFF(MINUTE, a.jam_masuk, a.jam_pulang) >= 330
-        -- Lembur hanya dihitung bila tanggalnya tercakup izin lembur berstatus Disetujui
-        AND EXISTS (SELECT 1 FROM pengajuan_lembur pl WHERE pl.id_karyawan = a.id_karyawan
-            AND pl.status = 'Disetujui' AND a.tanggal BETWEEN pl.tanggal_mulai AND pl.tanggal_selesai)
-        AND a.jam_pulang > (
-            SELECT jk.jam_pulang FROM jam_kerja jk WHERE jk.id_cabang = k.id_cabang
-            ORDER BY ABS(TIMESTAMPDIFF(MINUTE, a.jam_masuk, jk.jam_masuk_akhir)) ASC LIMIT 1
-        )
-        THEN 
-            CASE WHEN (TIME_TO_SEC(a.jam_pulang) - TIME_TO_SEC((SELECT jk.jam_pulang FROM jam_kerja jk WHERE jk.id_cabang = k.id_cabang ORDER BY ABS(TIMESTAMPDIFF(MINUTE, a.jam_masuk, jk.jam_masuk_akhir)) ASC LIMIT 1))) < 2100 THEN 0.5 ELSE 1 END
-        ELSE 0 
-    END) as total_overtime,
+    -- Lembur: hanya tanggal ber-izin lembur Disetujui, dihitung mulai jam pulang shift / 18:00 (lihat lembur_functions.php)
+    SUM(" . sqlPoinOvertime() . ") as total_overtime,
     COUNT(DISTINCT CASE WHEN a.keterangan IN ('Hadir', 'Dinas Luar') AND DAYOFWEEK(a.tanggal) IN ($mysql_dow_overtime) THEN a.id END) as total_ahad_full_raw,
     COUNT(DISTINCT CASE
         WHEN a.keterangan IN ('Hadir', 'Dinas Luar') AND DAYOFWEEK(a.tanggal) IN ($mysql_dow_overtime)

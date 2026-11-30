@@ -147,7 +147,7 @@ if (!in_array((int)date('Y'), $daftar_tahun)) {
         </li>
         <li class="flex gap-2.5">
             <i class="ph-duotone ph-clock text-amber-500 text-lg shrink-0"></i>
-            <span>Jam lembur yang dihitung ke slip gaji adalah selisih jam pulang aktual Anda dengan jam pulang shift normal, HANYA pada tanggal yang disetujui di sini.</span>
+            <span>Jam lembur yang dihitung ke slip gaji adalah selisih jam pulang aktual Anda dengan jam mulai lembur (paling cepat <?php echo substr(LEMBUR_JAM_MULAI_MIN, 0, 5); ?>), HANYA pada tanggal yang disetujui di sini. Pulang lewat jam shift tanpa izin lembur yang disetujui tidak dihitung lembur.</span>
         </li>
         <li class="flex gap-2.5">
             <i class="ph-duotone ph-calendar-x text-slate-400 text-lg shrink-0"></i>

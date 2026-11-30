@@ -20,17 +20,9 @@ $sql = "SELECT a.tanggal
         AND MONTH(a.tanggal) = ? 
         AND YEAR(a.tanggal) = ?
         AND a.keterangan IN ('Hadir', 'Dinas Luar')
-        AND a.jam_pulang IS NOT NULL AND a.jam_pulang != '00:00:00'
-        -- Lembur hanya dihitung bila tanggalnya tercakup izin lembur berstatus Disetujui
-        AND EXISTS (SELECT 1 FROM pengajuan_lembur pl WHERE pl.id_karyawan = a.id_karyawan
-            AND pl.status = 'Disetujui' AND a.tanggal BETWEEN pl.tanggal_mulai AND pl.tanggal_selesai)
-        AND a.jam_pulang > (
-            SELECT jk.jam_pulang 
-            FROM jam_kerja jk 
-            WHERE jk.id_cabang = k.id_cabang 
-            ORDER BY ABS(TIMESTAMPDIFF(MINUTE, a.jam_masuk, jk.jam_masuk_akhir)) ASC 
-            LIMIT 1
-        )
+        -- Sama persis dengan hitungan total_overtime: hanya tanggal ber-izin lembur
+        -- Disetujui yang pulangnya lewat jam pulang shift / 18:00 (lembur_functions.php)
+        AND " . sqlKondisiOvertime() . "
         ORDER BY a.tanggal DESC";
 
 $stmt = $conn->prepare($sql);

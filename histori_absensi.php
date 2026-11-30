@@ -79,7 +79,7 @@ if ($id_cabang > 0) {
             k.id as karyawan_id,
             k.id_cabang,
             (SELECT MAX(jam_pulang) FROM jam_kerja WHERE id_cabang = k.id_cabang) AS jam_pulang_standar,
-            TIMESTAMPDIFF(MINUTE, a.jam_masuk, a.jam_pulang) AS durasi_menit,
+            TIMESTAMPDIFF(MINUTE, a.jam_masuk, a.jam_pulang) AS durasi_menit, " . sqlLemburDisetujui('a') . " AS lembur_disetujui,
             a.is_manual_entry,
             a.manual_entry_by
             FROM absensi a 
@@ -265,7 +265,7 @@ require $is_admin ? 'admin_header.php' : 'supervisor_header.php';
                                 if ($durasi_menit !== null && $durasi_menit > 0) {
                                     if ($durasi_menit < 330) {
                                         $status_pulang = 'Setengah Hari';
-                                    } elseif (!empty($jam_pulang_standar) && strtotime($row['jam_pulang']) > strtotime($jam_pulang_standar)) {
+                                    } elseif (isPulangLembur($row['jam_pulang'], $jam_pulang_standar, $row['lembur_disetujui'] ?? 0)) {
                                         $status_pulang = 'Over Time';
                                     } else {
                                         $status_pulang = 'Normal';
