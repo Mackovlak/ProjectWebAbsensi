@@ -33,19 +33,20 @@ try {
         http_response_code(403);
         outputJSON(['success' => false, 'message' => 'Sesi tidak valid. Muat ulang halaman absensi.']);
     }
-    foreach (['id_karyawan', 'lokasi', 'keterangan', 'alasan', 'alasan_pulang'] as $field) {
+    foreach (['id_karyawan', 'lokasi', 'keterangan', 'alasan', 'alasan_pulang', 'alasan_pulang_cepat'] as $field) {
         if (isset($_POST[$field]) && !is_string($_POST[$field])) {
             outputJSON(['success' => false, 'message' => 'Format permintaan tidak valid.']);
         }
     }
-    $capture_ready = attendanceCaptureReady($conn);
-    $capture_bytes = null;
-    $rate_check = checkRateLimit('absen', 5);
-    if (!$rate_check['allowed']) {
-        outputJSON([
-            'success' => false,
-            'message' => 'Tunggu ' . $rate_check['remaining'] . ' detik untuk absen lagi.'
-        ]);
+    $cek_awal = ($_POST['cek_awal'] ?? null) === 'true';
+    if (!$cek_awal) {
+        $rate_check = checkRateLimit('absen', 5);
+        if (!$rate_check['allowed']) {
+            outputJSON([
+                'success' => false,
+                'message' => 'Tunggu ' . $rate_check['remaining'] . ' detik untuk absen lagi.'
+            ]);
+        }
     }
 
     $id_karyawan = isset($_POST['id_karyawan']) ? sanitizeInput($_POST['id_karyawan']) : '';
@@ -77,6 +78,9 @@ try {
         outputJSON(['success' => false, 'message' => 'Format ID Karyawan tidak valid.']);
     }
     if (!in_array($keterangan_param, ['Hadir', 'pulang', 'OFF', 'Sakit', 'Cuti', 'Alpha'], true)) {
+        outputJSON(['success' => false, 'message' => 'Jenis absensi tidak valid.']);
+    }
+    if ($cek_awal && !in_array($keterangan_param, ['Hadir', 'pulang'], true)) {
         outputJSON(['success' => false, 'message' => 'Jenis absensi tidak valid.']);
     }
 
@@ -138,6 +142,7 @@ try {
                 'message' => $validasi_lokasi['message'],
                 'jarak' => $validasi_lokasi['jarak'],
                 'radius' => $validasi_lokasi['radius'],
+                'dinas_luar_available' => isset($validasi_lokasi['toleransi']),
                 'type' => 'location_error'
             ]);
         }
@@ -172,13 +177,59 @@ try {
     // sama seperti Pulang normal).
     $aksi_pulang = isset($_POST['aksi']) && $_POST['aksi'] === 'pulang';
     $is_absen_pulang = $row_ada || $aksi_pulang;
+    if ($cek_awal && ($keterangan_param === 'pulang') !== $is_absen_pulang) {
+        outputJSON(['success' => false, 'message' => 'Status absensi berubah. Muat ulang halaman absensi.']);
+    }
 
-    // Derive the operation from the database (+ aksi=pulang eksplisit untuk
-    // kasus lupa absen masuk), bukan cuma dari status/jenis yang diposting.
-    // 'Pending Dinas' sengaja tidak diikutkan: verify_attendance_face.php
-    // tidak pernah menerbitkan token untuk status ini (masih menunggu ACC
-    // admin), jadi cabang ini dibiarkan gagal di pengecekan $is_pending_dinas
-    // di bawah yang pesannya jauh lebih jelas, bukan dipaksa lewat sini dulu.
+    $is_hadir_masuk = ($attendance_row['keterangan'] ?? null) === 'Hadir';
+    $is_dinas_luar_status = ($attendance_row['keterangan'] ?? null) === 'Dinas Luar';
+    $dinas_pulang_dadakan = false;
+    $alasan_pulang = null;
+    if ($is_absen_pulang) {
+        if ($row_ada && !empty($attendance_row['jam_pulang']) && $attendance_row['jam_pulang'] !== '00:00:00') {
+            outputJSON(['success' => false, 'message' => 'Anda sudah absen pulang hari ini.']);
+        }
+        if (($attendance_row['keterangan'] ?? null) === 'Pending Dinas') {
+            outputJSON(['success' => false, 'message' => 'Absensi masuk Anda masih menunggu persetujuan Dinas Luar. Harap tunggu Admin menyetujui, atau periksa kembali statusnya.']);
+        }
+        if (!$row_ada) {
+            $alasan_tidak_masuk = sanitizeInput($_POST['alasan'] ?? '');
+            if (strlen($alasan_tidak_masuk) < 5) {
+                outputJSON([
+                    'success' => false,
+                    'message' => 'Mohon isi alasan kenapa belum absen masuk hari ini (minimal 5 karakter).',
+                    'type' => 'alasan_required'
+                ]);
+            }
+        }
+
+        $alasan_pulang = isset($_POST['alasan_pulang']) ? sanitizeInput($_POST['alasan_pulang']) : null;
+        if (!$row_ada || $is_hadir_masuk) {
+            $validasi_lokasi = validateLokasiAbsen($lokasi, $id_karyawan, $conn, $akurasi_lokasi);
+            $lokasi_pulang_invalid = lokasiTidakValid($validasi_lokasi, $is_onsite_karyawan);
+            if ($lokasi_pulang_invalid && (!$row_ada || !$is_dinas_luar)) {
+                outputJSON([
+                    'success' => false,
+                    'message' => $validasi_lokasi['message'],
+                    'jarak' => $validasi_lokasi['jarak'],
+                    'radius' => $validasi_lokasi['radius'],
+                    'dinas_luar_available' => $row_ada && isset($validasi_lokasi['toleransi']),
+                    'type' => 'location_error'
+                ]);
+            }
+
+            // Checkout dadakan tetap tercatat dan masuk antrean tinjau.
+            $dinas_pulang_dadakan = $lokasi_pulang_invalid && $is_dinas_luar && !$izin_dinas_hari_ini;
+            if ($dinas_pulang_dadakan && (!$alasan_pulang || strlen($alasan_pulang) < 5)) {
+                outputJSON([
+                    'success' => false,
+                    'message' => 'Mohon isi alasan sedang dinas luar saat pulang (minimal 5 karakter).',
+                    'type' => 'alasan_required'
+                ]);
+            }
+        }
+    }
+
     // ============== PULANG CEPAT =================
     // Absen pulang sebelum jam pulang shift TIDAK lagi diblokir menunggu ACC
     // (lihat jamPulangCepatPerluTinjau() di izin_functions.php): cukup alasan,
@@ -208,8 +259,19 @@ try {
     }
 
     $needs_face = $is_absen_pulang
-        ?($row_ada ? in_array($attendance_row['keterangan'], ['Hadir', 'Dinas Luar'], true) : true)
+        ? (!$row_ada || $is_hadir_masuk || $is_dinas_luar_status)
         : ($keterangan_param === 'Hadir' || $is_dinas_luar || $izin_dinas_hari_ini);
+    // Kiosk meminta detail yang diperlukan dulu. Permintaan akhir mengulang
+    // validasi di atas sebelum memakai token wajah atau menulis absensi.
+    if ($cek_awal) {
+        if ($needs_face && !$has_registered_face) {
+            outputJSON(['success' => false, 'message' => 'Registrasi wajah diperlukan. Silakan daftarkan wajah terlebih dahulu.']);
+        }
+        outputJSON(['success' => true, 'needs_face' => $needs_face]);
+    }
+
+    $capture_ready = attendanceCaptureReady($conn);
+    $capture_bytes = null;
     if ($needs_face) {
         $context = attendanceFaceContext($id_karyawan, $row_ada ? $attendance_row : null, $karyawan_data['face_descriptor'], $tanggal, $is_absen_pulang ? 'pulang' : 'masuk');
         $verified = attendanceFaceConsumeToken($_SESSION, 'attendance_face_receipts', $_POST['verification_token'] ?? null, $context);
@@ -347,28 +409,6 @@ try {
             // Verifikasi wajah (token + foto) sudah dikonsumsi di blok
             // $needs_face di atas - $face_verified/$face_confidence di sini
             // berasal dari situ (server), bukan dari input klien.
-            $alasan_tidak_masuk = isset($_POST['alasan']) ? sanitizeInput($_POST['alasan']) : '';
-            if (strlen($alasan_tidak_masuk) < 5) {
-                $stmt_check->close();
-                outputJSON([
-                    'success' => false,
-                    'message' => 'Mohon isi alasan kenapa belum absen masuk hari ini (minimal 5 karakter).',
-                    'type' => 'alasan_required'
-                ]);
-            }
-
-            $validasi_lokasi = validateLokasiAbsen($lokasi, $id_karyawan, $conn, $akurasi_lokasi);
-            if (lokasiTidakValid($validasi_lokasi, $is_onsite_karyawan)) {
-                $stmt_check->close();
-                outputJSON([
-                    'success' => false,
-                    'message' => $validasi_lokasi['message'],
-                    'jarak' => $validasi_lokasi['jarak'],
-                    'radius' => $validasi_lokasi['radius'],
-                    'type' => 'location_error'
-                ]);
-            }
-
             $conn->begin_transaction();
             try {
                 $stmt_final_check = $conn->prepare("SELECT id FROM absensi WHERE id_karyawan = ? AND tanggal = ? FOR UPDATE");
@@ -418,71 +458,6 @@ try {
                 $conn->rollback();
                 $stmt_check->close();
                 outputJSON(['success' => false, 'message' => 'Gagal merekam absensi pulang: ' . $e->getMessage()]);
-            }
-        }
-
-        if ($data_absen['jam_pulang'] != NULL && $data_absen['jam_pulang'] != '00:00:00') {
-            $stmt_check->close();
-            outputJSON(['success' => false, 'message' => 'Anda sudah absen pulang hari ini.']);
-        }
-
-        // VALIDASI LOKASI untuk absen pulang (hanya jika keterangan aslinya adalah Hadir)
-        $stmt_get_ket = $conn->prepare("SELECT keterangan FROM absensi WHERE id = ?");
-        $stmt_get_ket->bind_param("i", $data_absen['id']);
-        $stmt_get_ket->execute();
-        $ket_data = $stmt_get_ket->get_result()->fetch_assoc();
-        $stmt_get_ket->close();
-        
-        $is_hadir_masuk = ($ket_data['keterangan'] === 'Hadir');
-        $is_pending_dinas = ($ket_data['keterangan'] === 'Pending Dinas');
-        $is_dinas_luar_status = ($ket_data['keterangan'] === 'Dinas Luar');
-        
-        if ($is_pending_dinas) {
-            $stmt_check->close();
-            outputJSON(['success' => false, 'message' => 'Absensi masuk Anda masih menunggu persetujuan Dinas Luar. Harap tunggu Admin menyetujui, atau periksa kembali statusnya.']);
-        }
-
-        // Dibaca lebih awal (bukan hanya dekat UPDATE) supaya bisa diwajibkan
-        // SEBELUM insert kalau ini dinas dadakan saat pulang (di bawah).
-        $alasan_pulang = isset($_POST['alasan_pulang']) ? sanitizeInput($_POST['alasan_pulang']) : null;
-
-        // Dinas luar dadakan saat PULANG: karyawan absen masuk normal (Hadir,
-        // dalam radius kantor), lalu saat pulang berada di luar radius karena
-        // ditugaskan keluar hari itu juga. Beda dari dinas dadakan saat MASUK
-        // (yang digantung ke antrean 'Pending Dinas' menunggu ACC admin - lihat
-        // cabang else di bawah untuk absen masuk): di sini absen pulang tetap
-        // direkam LANGSUNG memakai lokasi asli (di luar radius) - menahan
-        // checkout sampai admin ACC tidak masuk akal karena karyawan sudah di
-        // luar kantor. Alih-alih diblokir, dicatat & ditandai untuk ditinjau
-        // (logActivity + alasan_pulang wajib), meniru pola
-        // 'absen_pulang_tanpa_masuk' di atas. $izin_dinas_hari_ini (pengajuan
-        // dinas yang SUDAH disetujui) tetap bypass diam-diam tanpa alasan
-        // tambahan, sama seperti perlakuannya di tempat lain di file ini.
-        $dinas_pulang_dadakan = false;
-        if ($is_hadir_masuk) {
-            // Validasi GPS untuk pulang
-            $validasi_lokasi = validateLokasiAbsen($lokasi, $id_karyawan, $conn, $akurasi_lokasi);
-            $lokasi_pulang_invalid = lokasiTidakValid($validasi_lokasi, $is_onsite_karyawan);
-
-            if ($lokasi_pulang_invalid && !$is_dinas_luar) {
-                $stmt_check->close();
-                outputJSON([
-                    'success' => false,
-                    'message' => $validasi_lokasi['message'],
-                    'jarak' => $validasi_lokasi['jarak'],
-                    'radius' => $validasi_lokasi['radius'],
-                    'type' => 'location_error'
-                ]);
-            }
-
-            $dinas_pulang_dadakan = $lokasi_pulang_invalid && $is_dinas_luar && !$izin_dinas_hari_ini;
-            if ($dinas_pulang_dadakan && (!$alasan_pulang || strlen($alasan_pulang) < 5)) {
-                $stmt_check->close();
-                outputJSON([
-                    'success' => false,
-                    'message' => 'Mohon isi alasan sedang dinas luar saat pulang (minimal 5 karakter).',
-                    'type' => 'alasan_required'
-                ]);
             }
         }
 

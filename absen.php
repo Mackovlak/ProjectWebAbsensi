@@ -125,21 +125,6 @@ if ($status_absen === 'sudah_masuk' && $absen_hari_ini['keterangan'] !== 'Hadir'
     $alasan_disable = $absen_hari_ini['keterangan'];
 }
 
-// Jam pulang shift hari ini bila absen pulang sebelum jam itu terhitung pulang
-// cepat (butuh alasan + ditinjau belakangan, TIDAK menunggu ACC - lihat
-// jamPulangCepatPerluTinjau()). Waktu '00:00:00' dipakai supaya fungsi hanya
-// menjawab "berlaku hari ini?" - perbandingan dengan jam sekarang dilakukan JS
-// saat tombol ditekan, karena kiosk bisa dibiarkan terbuka lama.
-$jam_pulang_shift_cepat = null;
-if ($status_absen === 'sudah_masuk' && !$disable_pulang) {
-    $jam_pulang_shift_cepat = jamPulangCepatPerluTinjau(
-        $conn, $absen_hari_ini, $absen_hari_ini['id_cabang'], $today, '00:00:00',
-        getIzinSetengahHariDisetujui($conn, $id_karyawan, $today)
-    );
-}
-$pulang_cepat_sudah_ada_alasan = $absen_hari_ini
-    && $absen_hari_ini['izin_pulang_cepat'] === 'Pending'
-    && !empty($absen_hari_ini['alasan_pulang_cepat']);
 ?>
 <!DOCTYPE html>
 <html lang="id">
@@ -590,8 +575,8 @@ $pulang_cepat_sudah_ada_alasan = $absen_hari_ini
                 </div>
             </div>
             <?php endif; ?>
-            <form id="form-absen-pulang" onsubmit="event.preventDefault(); mulaiAbsenPulang();">
-                <button type="button" class="btn btn-pulang" onclick="mulaiAbsenPulang()" <?php echo $disable_pulang ? 'disabled' : ''; ?>>
+            <form id="form-absen-pulang" onsubmit="event.preventDefault(); submitAbsenPulang();">
+                <button type="submit" class="btn btn-pulang" <?php echo $disable_pulang ? 'disabled' : ''; ?>>
                     <i class="fas fa-sign-out-alt"></i> Absen Pulang
                 </button>
             </form>
@@ -841,7 +826,7 @@ $pulang_cepat_sudah_ada_alasan = $absen_hari_ini
                             <i class="fas fa-image"></i> Galeri
                         </button>
                     </div>
-                    <input type="file" id="dinas-foto-bukti" accept="image/*" required style="display: none;" onchange="updateFileName('dinas-foto-bukti', 'dinas-file-name')">
+                    <input type="file" id="dinas-foto-bukti" accept="image/*" style="display: none;" onchange="updateFileName('dinas-foto-bukti', 'dinas-file-name')">
                     <div id="dinas-file-name" style="font-size: 12px; color: #0ea5e9; font-weight: 500; margin-bottom: 5px;"></div>
                     <small style="display: block; margin-top: 5px; color: #666; font-size: 11px;">Maks. 6MB. Format JPG, PNG. (WAJIB)</small>
                 </div>
@@ -904,30 +889,11 @@ $pulang_cepat_sudah_ada_alasan = $absen_hari_ini
         }
         
         let faceSystem = null;
-        let hasFaceData = <?php echo $has_face_data ? 'true' : 'false'; ?>;
         const attendanceCsrf = <?php echo json_encode($attendance_csrf); ?>;
         let currentAbsenType = null;
-        // A radius rejection happens before the server consumes the verified
-        // face receipt. Retain it briefly for the immediate Dinas Luar retry.
-        let pendingMasukVerification = null;
-
-        // ===== Pulang cepat: alasan diminta SEBELUM verifikasi wajah, tidak
-        // menunggu ACC (lihat jamPulangCepatPerluTinjau() di izin_functions.php).
-        // Jam dibandingkan dengan jam SERVER (detik sejak tengah malam saat
-        // halaman dimuat + waktu berjalan), bukan jam/zona waktu perangkat.
-        const jamPulangShiftCepat = <?php echo json_encode($jam_pulang_shift_cepat ? date('H:i', strtotime($jam_pulang_shift_cepat)) : null); ?>;
-        const pulangCepatSudahAdaAlasan = <?php echo $pulang_cepat_sudah_ada_alasan ? 'true' : 'false'; ?>;
-        const detikServerSaatMuat = <?php echo time() - strtotime('today'); ?>;
-        const waktuMuatHalaman = Date.now();
+        let attendanceInProgress = false;
         let alasanPulangCepat = null;
         let argsAbsenPulangTerakhir = [];
-
-        function perluAlasanPulangCepat() {
-            if (!jamPulangShiftCepat || pulangCepatSudahAdaAlasan || alasanPulangCepat) return false;
-            const [jam, menit] = jamPulangShiftCepat.split(':').map(Number);
-            const detikSekarang = detikServerSaatMuat + (Date.now() - waktuMuatHalaman) / 1000;
-            return detikSekarang < jam * 3600 + menit * 60;
-        }
 
         function mintaAlasanPulangCepat(jamShift) {
             return Swal.fire({
@@ -952,16 +918,6 @@ $pulang_cepat_sudah_ada_alasan = $absen_hari_ini
                 if (!result.isConfirmed) return false;
                 alasanPulangCepat = result.value.trim();
                 return true;
-            });
-        }
-
-        function mulaiAbsenPulang() {
-            if (!perluAlasanPulangCepat()) {
-                submitAbsenPulang();
-                return;
-            }
-            mintaAlasanPulangCepat(jamPulangShiftCepat).then((lanjut) => {
-                if (lanjut) submitAbsenPulang();
             });
         }
 
@@ -1169,7 +1125,7 @@ $pulang_cepat_sudah_ada_alasan = $absen_hari_ini
             }
 
             // Re-use the existing submitAbsen, but pass isDinasLuar flag
-            submitDenganTombolTerkunci('btn-submit-dinas', 'modal-dinas-luar',
+            return submitDenganTombolTerkunci('btn-submit-dinas', 'modal-dinas-luar',
                 () => submitAbsen('Hadir', alasan, fotoInput.files[0], true));
         }
 
@@ -1177,11 +1133,7 @@ $pulang_cepat_sudah_ada_alasan = $absen_hari_ini
             document.getElementById('modal-dinas-luar-pulang').style.display = 'flex';
         }
 
-        // Retry setelah absen pulang gagal karena location_error - karyawan absen
-        // masuk normal di kantor pagi ini, tapi saat pulang sudah di luar radius
-        // (ditugaskan keluar). Beda dari dinas dadakan saat masuk: di sini TIDAK
-        // menunggu ACC admin dulu - absen pulang langsung tercatat begitu alasan
-        // diisi, supaya karyawan yang sudah di luar kantor tidak terjebak menunggu.
+        // Dinas luar dadakan saat pulang langsung dicatat untuk ditinjau.
         function submitDinasLuarPulangForm() {
             const alasan = document.getElementById('dinas-pulang-alasan-text').value.trim();
             if (alasan.length < 5) {
@@ -1189,7 +1141,7 @@ $pulang_cepat_sudah_ada_alasan = $absen_hari_ini
                 return;
             }
 
-            submitDenganTombolTerkunci('btn-submit-dinas-pulang', 'modal-dinas-luar-pulang',
+            return submitDenganTombolTerkunci('btn-submit-dinas-pulang', 'modal-dinas-luar-pulang',
                 () => submitAbsenPulang(null, alasan, true));
         }
 
@@ -1264,8 +1216,7 @@ $pulang_cepat_sudah_ada_alasan = $absen_hari_ini
         }
 
         async function submitAbsen(keterangan, alasan = '', fotoFile = null, isDinasLuar = false) {
-            if (cancelActiveVerification) return;
-            currentAbsenType = 'masuk';
+            if (attendanceInProgress) return;
             const lokasiValue = document.getElementById('lokasi').value;
             // GPS Location requirement ONLY if it's NOT a Dinas Luar attempt
             if (keterangan === 'Hadir' && (!lokasiValue || lokasiValue === '') && !isDinasLuar) {
@@ -1275,41 +1226,14 @@ $pulang_cepat_sudah_ada_alasan = $absen_hari_ini
                 return;
             }
 
-            // Define function to build FormData from global hidden inputs
-            const buildFormData = () => {
-                const formData = new FormData();
-                formData.append('id_karyawan', document.getElementById('global-id-karyawan').value);
-                formData.append('lokasi', document.getElementById('lokasi').value);
-                formData.append('akurasi_lokasi', document.getElementById('akurasi-lokasi').value);
-                formData.append('keterangan', keterangan);
-                if (alasan) formData.append('alasan', alasan);
-                if (fotoFile) formData.append('foto_bukti', fotoFile);
-                if (isDinasLuar) formData.append('is_dinas_luar', 'true');
-                return formData;
-            };
-
-            if (hasFaceData && keterangan === 'Hadir') {
-                try {
-                    const canReuseVerification = isDinasLuar
-                        && pendingMasukVerification
-                        && Date.now() - pendingMasukVerification.createdAt < 110000;
-                    const verification = canReuseVerification
-                        ? pendingMasukVerification.verification
-                        : await verifyFace();
-                    if (!canReuseVerification) {
-                        pendingMasukVerification = { verification, createdAt: Date.now() };
-                    }
-                    const formData = buildFormData();
-                    formData.append('foto_capture', verification.photo, 'masuk.jpg');
-                    formData.append('verification_token', verification.token);
-                    performSubmit(formData);
-                } catch (error) {
-                    Swal.fire('Verifikasi Gagal', error.message, 'error');
-                }
-            } else {
-                const formData = buildFormData();
-                performSubmit(formData);
-            }
+            const formData = new FormData();
+            formData.append('id_karyawan', document.getElementById('global-id-karyawan').value);
+            formData.append('lokasi', lokasiValue);
+            formData.append('akurasi_lokasi', document.getElementById('akurasi-lokasi').value);
+            formData.append('keterangan', keterangan);
+            if (alasan) formData.append('alasan', alasan);
+            if (isDinasLuar) formData.append('is_dinas_luar', 'true');
+            return submitAttendance(formData, 'masuk', fotoFile);
         }
         // Dipanggil dari layar "belum absen" - karyawan memilih Pulang duluan
         // (lupa/belum absen masuk hari ini). Beda dari absen pulang normal,
@@ -1341,13 +1265,8 @@ $pulang_cepat_sudah_ada_alasan = $absen_hari_ini
             });
         }
 
-        // isDinasLuarPulang: dipakai saat retry dari tombol "Sedang Dinas Luar?"
-        // yang muncul setelah absen pulang normal gagal karena location_error -
-        // lihat submitDinasLuarPulangForm() dan blok location_error di performSubmit().
         async function submitAbsenPulang(alasanTidakMasuk = null, alasanDinasPulang = null, isDinasLuarPulang = false) {
-            if (cancelActiveVerification) return;
-            currentAbsenType = 'pulang';
-            argsAbsenPulangTerakhir = [alasanTidakMasuk, alasanDinasPulang, isDinasLuarPulang];
+            if (attendanceInProgress) return;
             const lokasiValue = document.getElementById('lokasi-pulang').value;
             if (!lokasiValue || lokasiValue === '') {
                 alert('⚠️ Lokasi GPS wajib untuk absen PULANG!\n\nPastikan GPS aktif dan Anda telah memberikan izin lokasi.');
@@ -1356,39 +1275,65 @@ $pulang_cepat_sudah_ada_alasan = $absen_hari_ini
                 return;
             }
 
-            const buildFormDataPulang = () => {
-                const formData = new FormData();
-                formData.append('id_karyawan', document.getElementById('global-id-karyawan').value);
-                formData.append('lokasi', document.getElementById('lokasi-pulang').value);
-                formData.append('akurasi_lokasi', document.getElementById('akurasi-lokasi').value);
-                formData.append('keterangan', 'pulang');
-                formData.append('aksi', 'pulang');
-                if (alasanTidakMasuk) {
-                    formData.append('alasan', alasanTidakMasuk);
-                }
-                if (isDinasLuarPulang) {
-                    formData.append('is_dinas_luar', 'true');
-                    formData.append('alasan_pulang', alasanDinasPulang);
-                }
-                if (alasanPulangCepat) {
-                    formData.append('alasan_pulang_cepat', alasanPulangCepat);
-                }
-                return formData;
-            };
+            argsAbsenPulangTerakhir = [alasanTidakMasuk, alasanDinasPulang, isDinasLuarPulang];
+            const formData = new FormData();
+            formData.append('id_karyawan', document.getElementById('global-id-karyawan').value);
+            formData.append('lokasi', lokasiValue);
+            formData.append('akurasi_lokasi', document.getElementById('akurasi-lokasi').value);
+            formData.append('keterangan', 'pulang');
+            formData.append('aksi', 'pulang');
+            if (alasanTidakMasuk) formData.append('alasan', alasanTidakMasuk);
+            if (isDinasLuarPulang) {
+                formData.append('is_dinas_luar', 'true');
+                formData.append('alasan_pulang', alasanDinasPulang);
+            }
+            if (alasanPulangCepat) formData.append('alasan_pulang_cepat', alasanPulangCepat);
+            return submitAttendance(formData, 'pulang');
+        }
 
-            if (hasFaceData) {
-                try {
-                    const verification = await verifyFace();
-                    const formData = buildFormDataPulang();
-                    formData.append('foto_capture', verification.photo, 'pulang.jpg');
-                    formData.append('verification_token', verification.token);
-                    performSubmit(formData);
-                } catch (error) {
-                    Swal.fire('Verifikasi Gagal', error.message, 'error');
+        async function checkAttendance(formData) {
+            const checkData = new FormData();
+            for (const [field, value] of formData) checkData.append(field, value);
+            checkData.append('cek_awal', 'true');
+            const response = await fetch('proses_absen.php', { method: 'POST', body: checkData });
+            return response.json();
+        }
+
+        async function submitAttendance(formData, kind, proof = null) {
+            attendanceInProgress = true;
+            currentAbsenType = kind;
+            formData.append('csrf_token', attendanceCsrf);
+            let errorTitle = 'Gagal Memeriksa Absensi';
+            try {
+                if (['Hadir', 'pulang'].includes(formData.get('keterangan'))) {
+                    let check = await checkAttendance(formData);
+                    if (check.type === 'alasan_pulang_cepat_required') {
+                        if (!await mintaAlasanPulangCepat(check.jam_pulang_shift)) return;
+                        formData.set('alasan_pulang_cepat', alasanPulangCepat);
+                        check = await checkAttendance(formData);
+                    }
+                    if (!check.success) {
+                        if (check.dinas_luar_available) {
+                            if (kind === 'masuk') bukaModalDinasLuar();
+                            else bukaModalDinasLuarPulang();
+                        } else {
+                            Swal.fire({ title: errorTitle, html: check.message, icon: 'error' });
+                        }
+                        return;
+                    }
+                    if (check.needs_face) {
+                        errorTitle = 'Verifikasi Gagal';
+                        const verification = await verifyFace();
+                        formData.append('foto_capture', verification.photo, `${kind}.jpg`);
+                        formData.append('verification_token', verification.token);
+                    }
                 }
-            } else {
-                const formData = buildFormDataPulang();
-                performSubmit(formData);
+                if (proof) formData.append('foto_bukti', proof);
+                await performSubmit(formData);
+            } catch (error) {
+                Swal.fire(errorTitle, error.message, 'error');
+            } finally {
+                attendanceInProgress = false;
             }
         }
 
@@ -1590,13 +1535,7 @@ $pulang_cepat_sudah_ada_alasan = $absen_hari_ini
         }
 
         function performSubmit(formData) {
-            formData.append('csrf_token', attendanceCsrf);
             const mainContainer = document.getElementById('main-container');
-            const successContainer = document.getElementById('success-content');
-            console.log('=== SUBMIT DATA ===');
-            for (let pair of formData.entries()) {
-                console.log(pair[0] + ': ' + pair[1]);
-            }
             mainContainer.innerHTML = `
                 <div class="absen-container">
                     <div class="loader-wrapper">
@@ -1605,7 +1544,7 @@ $pulang_cepat_sudah_ada_alasan = $absen_hari_ini
                     </div>
                 </div>
             `;
-            fetch('proses_absen.php', { method: 'POST', body: formData })
+            return fetch('proses_absen.php', { method: 'POST', body: formData })
             .then(response => response.text())
             .then(text => {
                 console.log('Raw response:', text);
@@ -1613,7 +1552,6 @@ $pulang_cepat_sudah_ada_alasan = $absen_hari_ini
                     const data = JSON.parse(text);
                     console.log('Parsed data:', data);
                     if (data.success) {
-                        pendingMasukVerification = null;
                         mainContainer.style.display = 'none';
                         
                         // Menampilkan SweetAlert2 untuk konfirmasi visual yang lebih jelas
@@ -1629,17 +1567,12 @@ $pulang_cepat_sudah_ada_alasan = $absen_hari_ini
                         });
                         
                     } else if (data.type === 'alasan_pulang_cepat_required') {
-                        // Cadangan bila cek di mulaiAbsenPulang() terlewat (mis.
-                        // halaman dimuat sebelum absen masuk tercatat). Server
-                        // menolak SEBELUM token wajah dipakai; setelah alasan
-                        // diisi, absen pulang diulang dengan argumen yang sama.
-                        pendingMasukVerification = null;
+                        // Jadwal bisa berubah setelah cek awal.
                         mintaAlasanPulangCepat(data.jam_pulang_shift || '-').then((lanjut) => {
                             if (lanjut) submitAbsenPulang(...argsAbsenPulangTerakhir);
                             else location.reload();
                         });
                     } else {
-                        if (data.type !== 'location_error') pendingMasukVerification = null;
                         mainContainer.innerHTML = `
                             <div class="error-container">
                                 <div class="error-icon ${data.type === 'location_error' ? 'location' : ''}">
@@ -1664,17 +1597,16 @@ $pulang_cepat_sudah_ada_alasan = $absen_hari_ini
                                 </div>
                                 ` : ''}
                                 <button onclick="location.reload()" class="btn-retry"><i class="fas fa-redo"></i> Coba Lagi</button>
-                                ${data.type === 'location_error' && currentAbsenType === 'masuk' && '<?php echo $status_absen; ?>' === 'belum_absen' ? `
+                                ${data.dinas_luar_available && currentAbsenType === 'masuk' && '<?php echo $status_absen; ?>' === 'belum_absen' ? `
                                 <button onclick="bukaModalDinasLuar()" class="btn-retry" style="background: #4f46e5; margin-top: 10px; color: white; box-shadow: 0 4px 0 #3730a3; border-color: #3730a3;"><i class="fas fa-briefcase"></i> Sedang Dinas Luar?</button>
                                 ` : ''}
-                                ${data.type === 'location_error' && currentAbsenType === 'pulang' && '<?php echo $status_absen; ?>' === 'sudah_masuk' ? `
+                                ${data.dinas_luar_available && currentAbsenType === 'pulang' && '<?php echo $status_absen; ?>' === 'sudah_masuk' ? `
                                 <button onclick="bukaModalDinasLuarPulang()" class="btn-retry" style="background: #4f46e5; margin-top: 10px; color: white; box-shadow: 0 4px 0 #3730a3; border-color: #3730a3;"><i class="fas fa-briefcase"></i> Sedang Dinas Luar?</button>
                                 ` : ''}
                             </div>
                         `;
                     }
                 } catch (e) {
-                    pendingMasukVerification = null;
                     console.error('JSON Parse Error:', e);
                     mainContainer.innerHTML = `
                         <div class="error-container">
@@ -1687,7 +1619,6 @@ $pulang_cepat_sudah_ada_alasan = $absen_hari_ini
                 }
             })
             .catch(error => {
-                pendingMasukVerification = null;
                 console.error('Fetch Error:', error);
                 mainContainer.innerHTML = `
                     <div class="error-container">
