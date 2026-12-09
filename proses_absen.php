@@ -13,7 +13,7 @@ function outputJSON($data) {
     exit;
 }
 
-// Dipakai di 3 titik validasi GPS (masuk, pulang-tanpa-masuk, pulang) supaya
+// Dipakai di 2 titik validasi GPS (masuk Hadir, dan pulang termasuk pulang-tanpa-masuk) supaya
 // definisi "lokasi tidak valid" tidak bisa diam-diam berbeda antar titik.
 function lokasiTidakValid(array $validasi_lokasi, bool $is_onsite_karyawan) {
     return !$is_onsite_karyawan && !$validasi_lokasi['valid'] && !isset($validasi_lokasi['bypass']);
@@ -39,14 +39,18 @@ try {
         }
     }
     $cek_awal = ($_POST['cek_awal'] ?? null) === 'true';
-    if (!$cek_awal) {
-        $rate_check = checkRateLimit('absen', 5);
-        if (!$rate_check['allowed']) {
-            outputJSON([
-                'success' => false,
-                'message' => 'Tunggu ' . $rate_check['remaining'] . ' detik untuk absen lagi.'
-            ]);
-        }
+    // Cek awal tidak menulis apa pun, jadi tidak ikut batas 5 detik absen. Tapi
+    // endpoint ini membuka status karyawan mana pun (id datang dari URL/QR, bukan
+    // sesi login), jadi tetap dibatasi sendiri supaya tidak bisa dipakai menyapu
+    // status tanpa batas. Alur normal hanya butuh beberapa cek berselang detik.
+    $rate_check = $cek_awal ? checkRateLimit('absen_cek', 1) : checkRateLimit('absen', 5);
+    if (!$rate_check['allowed']) {
+        outputJSON([
+            'success' => false,
+            'message' => $cek_awal
+                ? 'Terlalu cepat. Tunggu sebentar lalu coba lagi.'
+                : 'Tunggu ' . $rate_check['remaining'] . ' detik untuk absen lagi.'
+        ]);
     }
 
     $id_karyawan = isset($_POST['id_karyawan']) ? sanitizeInput($_POST['id_karyawan']) : '';
@@ -268,6 +272,28 @@ try {
             outputJSON(['success' => false, 'message' => 'Registrasi wajah diperlukan. Silakan daftarkan wajah terlebih dahulu.']);
         }
         outputJSON(['success' => true, 'needs_face' => $needs_face]);
+    }
+
+    // Dinas Luar dadakan saat MASUK: foto bukti wajib divalidasi di server (JS
+    // kiosk hanya pengaman UX). Dicek SEBELUM token wajah dikonsumsi supaya
+    // karyawan tidak perlu scan wajah ulang. Dinas yang sudah disetujui
+    // ($izin_dinas_hari_ini) tidak butuh foto lagi.
+    if (!$is_absen_pulang && $keterangan_param === 'Hadir' && $is_dinas_luar && !$izin_dinas_hari_ini) {
+        $bukti = $_FILES['foto_bukti'] ?? null;
+        $bukti_ext = $bukti ? strtolower(pathinfo((string)$bukti['name'], PATHINFO_EXTENSION)) : '';
+        $bukti_valid = $bukti
+            && $bukti['error'] === UPLOAD_ERR_OK
+            && $bukti['size'] > 0
+            && $bukti['size'] <= 6 * 1024 * 1024
+            && in_array($bukti_ext, ['jpg', 'jpeg', 'png'], true)
+            && @getimagesize($bukti['tmp_name']) !== false;
+        if (!$bukti_valid) {
+            outputJSON([
+                'success' => false,
+                'message' => 'Foto bukti dinas luar wajib diunggah (JPG/PNG, maks. 6MB).',
+                'type' => 'foto_bukti_required'
+            ]);
+        }
     }
 
     $capture_ready = attendanceCaptureReady($conn);

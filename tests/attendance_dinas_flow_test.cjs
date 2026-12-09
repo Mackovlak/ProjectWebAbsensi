@@ -45,7 +45,7 @@ function kiosk(checkResults) {
             const result = checkResults.shift();
             checks.push(body);
             events.push('check');
-            return { json: async () => result };
+            return { status: 200, text: async () => (typeof result === 'string' ? result : JSON.stringify(result)) };
         },
         async mintaAlasanPulangCepat() {
             events.push('early-reason');
@@ -115,6 +115,11 @@ async function dinasFlow() {
     await noGps.context.submitAbsenPulang();
     assert.deepEqual(noGps.events, ['check', 'warning']);
     assert.equal(noGps.element('modal-dinas-luar-pulang').style.display, undefined);
+    const badServer = kiosk(['<html>502 Bad Gateway</html>']);
+    await badServer.context.submitAbsenPulang();
+    assert.deepEqual(badServer.events, ['check', 'warning']);
+    assert.equal(badServer.context.attendanceInProgress, false);
+
     console.log('PASS: Dinas Luar details before one scan, early checkout reason, duplicate clicks, and GPS rejection.');
 }
 

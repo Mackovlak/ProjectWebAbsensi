@@ -1295,8 +1295,19 @@ if ($status_absen === 'sudah_masuk' && $absen_hari_ini['keterangan'] !== 'Hadir'
             const checkData = new FormData();
             for (const [field, value] of formData) checkData.append(field, value);
             checkData.append('cek_awal', 'true');
-            const response = await fetch('proses_absen.php', { method: 'POST', body: checkData });
-            return response.json();
+            let response;
+            try {
+                response = await fetch('proses_absen.php', { method: 'POST', body: checkData });
+            } catch (e) {
+                throw new Error('Tidak dapat terhubung ke server. Periksa koneksi internet Anda lalu coba lagi.');
+            }
+            const text = await response.text();
+            try {
+                return JSON.parse(text);
+            } catch (e) {
+                console.error('Cek awal bukan JSON (HTTP ' + response.status + '):', text);
+                throw new Error('Server memberi respons yang tidak terduga. Silakan coba lagi.');
+            }
         }
 
         async function submitAttendance(formData, kind, proof = null) {
