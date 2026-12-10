@@ -514,6 +514,7 @@ function bangunKalenderBulan($conn, $bulan, $tahun, $opsi = []) {
                 'status'         => $row['status'],
                 'nama_karyawan'  => $row['nama_karyawan'],
                 'keperluan'      => $row['keperluan'],
+                'rentang'        => formatRentangTanggal($row['tanggal_mulai'], $row['tanggal_selesai']),
                 'milik_sendiri'  => $row['milik_sendiri'],
                 'awal_rentang'   => $tgl === $row['tanggal_mulai'],
                 'akhir_rentang'  => $tgl === $row['tanggal_selesai'],

@@ -88,9 +88,119 @@ $k_link_ini = function () use ($k_url, $k_query) {
         </span>
     </div>
 
+    <?php
+    // ------------------------------------------------------------------
+    // Susun daftar kejadian per hari. Satu sumber data dipakai bersama oleh
+    // chip di sel, popup (modal) detail hari, dan daftar agenda di bawah
+    // kalender, supaya ketiganya selalu konsisten.
+    // ------------------------------------------------------------------
+    $k_depan = function ($nama) {
+        return explode(' ', trim((string)$nama))[0];
+    };
+    $k_data = [];       // 'Y-m-d' => ['label' => ..., 'jenis_hari' => ..., 'events' => [...]]
+    $k_chip = [];       // 'Y-m-d' => chip yang tampil di sel (maks 2 + sisa)
+
+    foreach ($kalender['minggu'] as $baris) {
+        foreach ($baris as $sel) {
+            if ($sel === null) continue;
+
+            $ev = [];
+
+            if ($sel['libur']) {
+                $ev[] = [
+                    'judul'   => $sel['libur']['nama'],
+                    'badge'   => $sel['libur']['jenis'],
+                    'badge_k' => 'bg-rose-100 text-rose-700 border-rose-200 dark:bg-rose-900/30 dark:text-rose-400 dark:border-rose-800/50',
+                    'catatan' => !empty($sel['libur']['perlu_verifikasi']) ? 'Perlu verifikasi SKB' : '',
+                    'aksen'   => 'bg-rose-500',
+                    'chip'    => $sel['libur']['nama'],
+                    'chip_k'  => 'bg-rose-100 text-rose-700 border-rose-200 dark:bg-rose-900/30 dark:text-rose-400 dark:border-rose-800/50',
+                ];
+            }
+
+            if ($sel['jenis'] === 'overtime') {
+                $ev[] = [
+                    'judul'   => 'Hari lembur',
+                    'sub'     => 'Hari kerja tambahan (jam mengikuti durasi aktual)',
+                    'aksen'   => 'bg-amber-500',
+                ];
+            }
+
+            // Absensi pribadi: hanya terisi untuk pemilik kalender (lihat bangunKalenderBulan)
+            if ($sel['absensi']) {
+                $a   = $sel['absensi'];
+                $ket = $a['keterangan'] ?: '-';
+                $telat = $a['status_masuk'] === 'Terlambat';
+                $hadir = ($ket === 'Hadir' || $ket === 'Dinas Luar');
+                $warna = $hadir
+                    ? ($telat
+                        ? 'bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-900/40 dark:text-amber-300 dark:border-amber-800/50'
+                        : 'bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-900/40 dark:text-emerald-300 dark:border-emerald-800/50')
+                    : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-700 dark:text-slate-300 dark:border-slate-600';
+
+                $jam = [];
+                if ($a['jam_masuk'])  $jam[] = 'Masuk ' . substr($a['jam_masuk'], 0, 5);
+                if (!empty($a['jam_pulang'])) $jam[] = 'Pulang ' . substr($a['jam_pulang'], 0, 5);
+
+                $ev[] = [
+                    'judul'   => 'Absensi: ' . $ket,
+                    'sub'     => implode(' · ', $jam),
+                    'badge'   => $telat ? 'Terlambat' : '',
+                    'badge_k' => 'bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-900/30 dark:text-amber-400 dark:border-amber-800/50',
+                    'aksen'   => $hadir ? ($telat ? 'bg-amber-500' : 'bg-emerald-500') : 'bg-slate-400',
+                    'chip'    => $a['jam_masuk'] ? substr($a['jam_masuk'], 0, 5) : $ket,
+                    'chip_k'  => $warna,
+                ];
+            }
+
+            foreach ($sel['izin'] as $iz) {
+                $milik = !empty($iz['milik_sendiri']);
+                $siapa = $milik ? 'Anda' : $iz['nama_karyawan'];
+                $pending = $iz['status'] === 'Pending';
+                $ev[] = [
+                    'judul'   => $k_global ? $siapa . ' - ' . $iz['jenis'] : $iz['jenis'],
+                    'sub'     => $iz['rentang'] ?? '',
+                    'badge'   => $iz['status'],
+                    'badge_k' => badgeStatusIzin($iz['status']),
+                    'catatan' => $iz['keperluan'] ?? '',
+                    'aksen'   => 'bg-fuchsia-500',
+                    'chip'    => $k_global ? ($milik ? 'Anda' : $k_depan($iz['nama_karyawan'])) : $iz['jenis'],
+                    'chip_k'  => badgeJenisIzin($iz['jenis']) . ($pending ? ' opacity-60 border-dashed' : '') . ($milik ? ' ring-1 ring-inset ring-current' : ''),
+                    'chip_t'  => ($k_global ? $siapa . ' - ' : '') . $iz['jenis'] . ' (' . $iz['status'] . ')',
+                ];
+            }
+
+            foreach ($sel['ulang_tahun'] as $ultah) {
+                $ev[] = [
+                    'judul'   => 'Ulang tahun ' . $ultah['nama_karyawan'],
+                    'badge'   => '🎂 Ulang Tahun',
+                    'badge_k' => 'bg-violet-100 text-violet-700 border-violet-200 dark:bg-violet-900/30 dark:text-violet-400 dark:border-violet-800/50',
+                    'aksen'   => 'bg-violet-500',
+                    'chip'    => '🎂 ' . $k_depan($ultah['nama_karyawan']),
+                    'chip_k'  => 'bg-violet-100 text-violet-700 border-violet-200 dark:bg-violet-900/30 dark:text-violet-400 dark:border-violet-800/50',
+                ];
+            }
+
+            $ts = strtotime($sel['tanggal']);
+            $k_data[$sel['tanggal']] = [
+                'label'  => KALENDER_NAMA_HARI[(int)date('N', $ts)] . ', ' . date('j', $ts) . ' '
+                            . KALENDER_NAMA_BULAN[(int)date('n', $ts)] . ' ' . date('Y', $ts),
+                'hari'   => ['kerja' => 'Hari kerja', 'overtime' => 'Hari lembur', 'libur_nasional' => 'Libur nasional', 'libur' => 'Libur mingguan'][$sel['jenis']] ?? '',
+                'events' => $ev,
+            ];
+            $k_chip[$sel['tanggal']] = array_values(array_filter($ev, function ($e) { return !empty($e['chip']); }));
+        }
+    }
+
+    // Tanggal terpilih awal: hari ini bila ada di bulan yang tampil, selain itu tanggal 1.
+    $k_awal_pilih = isset($k_data[date('Y-m-d')])
+        ? date('Y-m-d')
+        : sprintf('%04d-%02d-01', $kalender['tahun'], $kalender['bulan']);
+    ?>
+
     <!-- Grid kalender -->
     <div class="p-3 sm:p-4 overflow-x-auto">
-        <div class="min-w-[560px]">
+        <div class="min-w-[560px]" id="kal-grid">
             <!-- Nama hari -->
             <div class="grid grid-cols-7 gap-1.5 mb-1.5">
                 <?php foreach (KALENDER_NAMA_HARI as $n => $nama): ?>
@@ -109,101 +219,40 @@ $k_link_ini = function () use ($k_url, $k_query) {
                             <div class="min-h-[76px] rounded-lg bg-transparent"></div>
                         <?php else: ?>
                             <?php
-                                $kelas_sel = warnaSelKalender($sel['jenis']);
-                                $ring = $sel['hari_ini'] ? ' ring-2 ring-fuchsia-500 ring-offset-1 dark:ring-offset-slate-800' : '';
-
-                                // Tooltip: gabungkan semua info penting hari itu
-                                $tip = [];
-                                if ($sel['libur'])                     $tip[] = $sel['libur']['nama'];
-                                if ($sel['jenis'] === 'overtime')      $tip[] = 'Hari lembur';
-                                if ($sel['absensi']) {
-                                    $tip[] = 'Absensi: ' . ($sel['absensi']['keterangan'] ?: '-')
-                                        . ($sel['absensi']['jam_masuk'] ? ' (' . substr($sel['absensi']['jam_masuk'], 0, 5) . ')' : '');
-                                }
-                                foreach ($sel['izin'] as $iz) {
-                                    $siapa = !empty($iz['milik_sendiri']) ? 'Anda' : $iz['nama_karyawan'];
-                                    $tip[] = ($k_global ? $siapa . ': ' : '') . $iz['jenis'] . ' (' . $iz['status'] . ')';
-                                }
-                                foreach ($sel['ulang_tahun'] as $ultah) {
-                                    $tip[] = '🎂 Ulang tahun ' . $ultah['nama_karyawan'];
-                                }
+                                $tgl        = $sel['tanggal'];
+                                $kelas_sel  = warnaSelKalender($sel['jenis']);
+                                $ring       = $sel['hari_ini'] ? ' ring-2 ring-fuchsia-500 ring-offset-1 dark:ring-offset-slate-800' : '';
+                                $chips      = $k_chip[$tgl];
+                                $chip_tampil = array_slice($chips, 0, 2);
+                                $chip_sisa   = count($chips) - count($chip_tampil);
                             ?>
-                            <div class="min-h-[76px] rounded-lg border p-1.5 flex flex-col gap-1 <?php echo $kelas_sel . $ring; ?>"
-                                 <?php if (!empty($tip)): ?>title="<?php echo safe_output(implode(' · ', $tip)); ?>"<?php endif; ?>>
+                            <button type="button"
+                                    data-tanggal="<?php echo $tgl; ?>"
+                                    aria-label="<?php echo safe_output($k_data[$tgl]['label'] . ($chips ? ', ' . count($chips) . ' agenda' : ', tidak ada agenda')); ?>"
+                                    class="kal-sel-btn min-h-[76px] w-full text-left rounded-lg border p-1.5 flex flex-col gap-1 cursor-pointer transition-shadow hover:shadow-md focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-500 <?php echo $kelas_sel . $ring; ?>">
 
-                                <div class="flex items-start justify-between gap-1">
+                                <span class="flex items-start justify-between gap-1 w-full">
                                     <span class="text-xs font-bold <?php echo $sel['hari_ini'] ? 'text-fuchsia-600 dark:text-fuchsia-400' : 'text-slate-600 dark:text-slate-300'; ?>">
                                         <?php echo $sel['hari_ke']; ?>
                                     </span>
                                     <?php if ($sel['jenis'] === 'overtime'): ?>
-                                        <i class="ph-bold ph-hourglass-high text-[10px] text-amber-500" title="Hari lembur"></i>
+                                        <i class="ph-bold ph-hourglass-high text-[10px] text-amber-500"></i>
                                     <?php elseif ($sel['libur']): ?>
                                         <i class="ph-fill ph-star text-[10px] text-rose-500"></i>
-                                    <?php elseif (!empty($sel['ulang_tahun'])): ?>
-                                        <span class="text-[10px]" title="Ada ulang tahun">🎂</span>
                                     <?php endif; ?>
-                                </div>
+                                </span>
 
-                                <?php if ($sel['libur']): ?>
-                                    <p class="text-[9px] leading-tight font-semibold text-rose-600 dark:text-rose-400 line-clamp-2">
-                                        <?php echo safe_output($sel['libur']['nama']); ?>
-                                    </p>
-                                <?php endif; ?>
-
-                                <?php
-                                // Absensi pribadi: tampilkan jam masuk atau keterangan.
-                                // $sel['absensi'] hanya terisi untuk pemilik kalender sendiri
-                                // (lihat bangunKalenderBulan), jadi aman tampil di mode tim juga.
-                                if ($sel['absensi']):
-                                    $ket = $sel['absensi']['keterangan'];
-                                    $warna_abs = 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300';
-                                    if ($ket === 'Hadir' || $ket === 'Dinas Luar') {
-                                        $warna_abs = $sel['absensi']['status_masuk'] === 'Terlambat'
-                                            ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
-                                            : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300';
-                                    }
-                                ?>
-                                    <span class="text-[9px] font-bold px-1.5 py-0.5 rounded <?php echo $warna_abs; ?> truncate">
-                                        <?php echo $sel['absensi']['jam_masuk']
-                                            ? substr($sel['absensi']['jam_masuk'], 0, 5)
-                                            : safe_output($ket); ?>
-                                    </span>
-                                <?php endif; ?>
-
-                                <?php
-                                // Rentang izin. Mode global bisa banyak orang di satu hari,
-                                // jadi maksimal 2 ditampilkan lalu sisanya diringkas.
-                                $tampil = array_slice($sel['izin'], 0, 2);
-                                $sisa   = count($sel['izin']) - count($tampil);
-                                foreach ($tampil as $iz):
-                                    $pending = $iz['status'] === 'Pending';
-                                    $milik_sendiri = !empty($iz['milik_sendiri']);
-                                    $siapa = $milik_sendiri ? 'Anda' : $iz['nama_karyawan'];
-                                ?>
-                                    <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded border truncate <?php echo badgeJenisIzin($iz['jenis']); ?> <?php echo $pending ? 'opacity-60 border-dashed' : ''; ?> <?php echo $milik_sendiri ? 'ring-1 ring-inset ring-current' : ''; ?>"
-                                          title="<?php echo safe_output(($k_global ? $siapa . ' - ' : '') . $iz['jenis'] . ' (' . $iz['status'] . ')'); ?>">
-                                        <?php if ($k_global): ?>
-                                            <?php
-                                                // Ruang sempit: "Anda" untuk milik sendiri, nama depan untuk rekan kerja
-                                                echo $milik_sendiri ? 'Anda' : safe_output(explode(' ', trim($iz['nama_karyawan']))[0]);
-                                            ?>
-                                        <?php else: ?>
-                                            <?php echo safe_output($iz['jenis']); ?>
-                                        <?php endif; ?>
+                                <?php foreach ($chip_tampil as $c): ?>
+                                    <span class="text-[9px] leading-tight font-semibold px-1.5 py-0.5 rounded border truncate block w-full <?php echo $c['chip_k']; ?>"
+                                          title="<?php echo safe_output($c['chip_t'] ?? $c['judul']); ?>">
+                                        <?php echo safe_output($c['chip']); ?>
                                     </span>
                                 <?php endforeach; ?>
 
-                                <?php if ($sisa > 0): ?>
-                                    <span class="text-[9px] font-bold text-slate-400">+<?php echo $sisa; ?> lagi</span>
+                                <?php if ($chip_sisa > 0): ?>
+                                    <span class="text-[9px] font-bold text-indigo-500 dark:text-indigo-400">+<?php echo $chip_sisa; ?> lagi</span>
                                 <?php endif; ?>
-
-                                <?php foreach (array_slice($sel['ulang_tahun'], 0, 2) as $ultah): ?>
-                                    <span class="text-[9px] font-semibold px-1.5 py-0.5 rounded border truncate bg-violet-100 text-violet-700 border-violet-200 dark:bg-violet-900/30 dark:text-violet-400 dark:border-violet-800/50"
-                                          title="🎂 Ulang tahun <?php echo safe_output($ultah['nama_karyawan']); ?>">
-                                        🎂 <?php echo safe_output(explode(' ', trim($ultah['nama_karyawan']))[0]); ?>
-                                    </span>
-                                <?php endforeach; ?>
-                            </div>
+                            </button>
                         <?php endif; ?>
                     <?php endforeach; ?>
                 </div>
@@ -211,48 +260,135 @@ $k_link_ini = function () use ($k_url, $k_query) {
         </div>
     </div>
 
-    <!-- Agenda bulan ini -->
-    <?php if (!empty($kalender['agenda'])): ?>
-        <div class="px-5 sm:px-6 py-4 border-t border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40">
-            <p class="text-[11px] font-bold text-slate-400 uppercase tracking-widest mb-3">
-                Agenda <?php echo $kalender['label']; ?>
-            </p>
-            <div class="space-y-2 max-h-64 overflow-y-auto pr-1">
-                <?php foreach ($kalender['agenda'] as $ag): ?>
-                    <div class="flex items-start gap-3">
-                        <div class="shrink-0 w-11 text-center">
-                            <p class="text-[10px] font-bold text-slate-400 uppercase">
-                                <?php echo substr(KALENDER_NAMA_HARI[(int)date('N', strtotime($ag['tanggal']))], 0, 3); ?>
-                            </p>
-                            <p class="text-sm font-bold text-slate-700 dark:text-slate-200"><?php echo date('j', strtotime($ag['tanggal'])); ?></p>
-                        </div>
-                        <div class="min-w-0 flex-1">
-                            <div class="flex flex-wrap items-center gap-1.5">
-                                <p class="text-sm font-semibold text-slate-800 dark:text-white truncate"><?php echo safe_output($ag['judul']); ?></p>
-                                <?php if ($ag['tipe'] === 'libur'): ?>
-                                    <span class="text-[9px] font-bold px-1.5 py-0.5 rounded border uppercase bg-rose-100 text-rose-700 border-rose-200 dark:bg-rose-900/30 dark:text-rose-400 dark:border-rose-800/50">
-                                        <?php echo safe_output($ag['jenis']); ?>
-                                    </span>
-                                <?php elseif ($ag['tipe'] === 'ulang_tahun'): ?>
-                                    <span class="text-[9px] font-bold px-1.5 py-0.5 rounded border uppercase bg-violet-100 text-violet-700 border-violet-200 dark:bg-violet-900/30 dark:text-violet-400 dark:border-violet-800/50">
-                                        🎂 Ulang Tahun
-                                    </span>
-                                <?php else: ?>
-                                    <span class="text-[9px] font-bold px-1.5 py-0.5 rounded border uppercase <?php echo badgeStatusIzin($ag['status']); ?>">
-                                        <?php echo safe_output($ag['status']); ?>
-                                    </span>
-                                <?php endif; ?>
-                            </div>
-                            <?php if ($ag['tipe'] === 'izin'): ?>
-                                <p class="text-xs text-slate-500 dark:text-slate-400"><?php echo safe_output($ag['rentang']); ?></p>
-                            <?php endif; ?>
-                            <?php if (!empty($ag['catatan'])): ?>
-                                <p class="text-xs text-slate-400 truncate"><?php echo safe_output($ag['catatan']); ?></p>
-                            <?php endif; ?>
-                        </div>
-                    </div>
-                <?php endforeach; ?>
-            </div>
+    <!-- Agenda hari terpilih (hanya hari yang dipilih, bukan satu bulan) -->
+    <div class="px-5 sm:px-6 py-4 border-t border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40" aria-live="polite">
+        <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 mb-3">
+            <p class="text-[11px] font-bold text-slate-400 uppercase tracking-widest">Agenda <span id="kal-agenda-label"></span></p>
+            <p class="text-[11px] font-semibold text-slate-400" id="kal-agenda-hari"></p>
         </div>
-    <?php endif; ?>
+        <div id="kal-agenda-list" class="space-y-2 max-h-64 overflow-y-auto pr-1"></div>
+    </div>
 </div>
+
+<!-- Popup detail hari: muncul saat tanggal dipilih, memuat semua kejadian hari itu -->
+<div id="kal-modal" class="hidden fixed inset-0 z-[100] items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="kal-modal-judul">
+    <div class="absolute inset-0 bg-slate-900/50 backdrop-blur-sm" data-kal-tutup></div>
+    <div class="relative w-full sm:max-w-md max-h-[85vh] flex flex-col bg-white dark:bg-slate-800 rounded-t-2xl sm:rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl">
+        <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-700 flex items-start justify-between gap-3">
+            <div class="min-w-0">
+                <h3 id="kal-modal-judul" class="font-bold text-slate-800 dark:text-white"></h3>
+                <p id="kal-modal-sub" class="text-xs text-slate-400 mt-0.5"></p>
+            </div>
+            <button type="button" id="kal-modal-x" data-kal-tutup
+                    class="w-8 h-8 shrink-0 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
+                    aria-label="Tutup">
+                <i class="ph-bold ph-x"></i>
+            </button>
+        </div>
+        <div id="kal-modal-list" class="p-4 space-y-2 overflow-y-auto"></div>
+    </div>
+</div>
+
+<style>
+    .kal-sel-btn.kal-dipilih { outline: 2px solid #6366f1; outline-offset: 1px; }
+</style>
+
+<script>
+(function () {
+    const DATA = <?php echo json_encode($k_data, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+    let terpilih = <?php echo json_encode($k_awal_pilih); ?>;
+
+    const $ = (id) => document.getElementById(id);
+    const modal = $('kal-modal');
+    let pemicu = null;
+
+    function el(tag, kelas, teks) {
+        const e = document.createElement(tag);
+        if (kelas) e.className = kelas;
+        if (teks !== undefined && teks !== '') e.textContent = teks;
+        return e;
+    }
+
+    // Satu baris kejadian; dipakai di popup maupun agenda bawah.
+    function barisEvent(ev) {
+        const row = el('div', 'flex items-stretch gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/60 p-3');
+        row.appendChild(el('span', 'w-1 shrink-0 rounded-full ' + (ev.aksen || 'bg-slate-300')));
+        const isi = el('div', 'min-w-0 flex-1');
+        const atas = el('div', 'flex flex-wrap items-center gap-1.5');
+        atas.appendChild(el('p', 'text-sm font-semibold text-slate-800 dark:text-white break-words', ev.judul));
+        if (ev.badge) {
+            atas.appendChild(el('span', 'text-[9px] font-bold px-1.5 py-0.5 rounded border uppercase ' + (ev.badge_k || ''), ev.badge));
+        }
+        isi.appendChild(atas);
+        if (ev.sub)     isi.appendChild(el('p', 'text-xs text-slate-500 dark:text-slate-400 mt-0.5', ev.sub));
+        if (ev.catatan) isi.appendChild(el('p', 'text-xs text-slate-400 mt-0.5 break-words', ev.catatan));
+        row.appendChild(isi);
+        return row;
+    }
+
+    function isiDaftar(wadah, events, kosongTeks) {
+        wadah.replaceChildren();
+        if (!events.length) {
+            wadah.appendChild(el('p', 'text-sm text-slate-400 py-2', kosongTeks));
+            return;
+        }
+        events.forEach((ev) => wadah.appendChild(barisEvent(ev)));
+    }
+
+    function tampilkanAgenda() {
+        const d = DATA[terpilih];
+        if (!d) return;
+        $('kal-agenda-label').textContent = d.label;
+        $('kal-agenda-hari').textContent = d.hari;
+        isiDaftar($('kal-agenda-list'), d.events, 'Tidak ada agenda pada tanggal ini.');
+    }
+
+    function tandaiSel() {
+        document.querySelectorAll('.kal-sel-btn').forEach((b) => {
+            const aktif = b.dataset.tanggal === terpilih;
+            b.classList.toggle('kal-dipilih', aktif);
+            b.setAttribute('aria-pressed', aktif ? 'true' : 'false');
+        });
+    }
+
+    function bukaModal(tgl, tombol) {
+        const d = DATA[tgl];
+        pemicu = tombol;
+        $('kal-modal-judul').textContent = d.label;
+        $('kal-modal-sub').textContent = d.hari + ' · ' + d.events.length + ' agenda';
+        isiDaftar($('kal-modal-list'), d.events, '');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        document.documentElement.classList.add('overflow-hidden');
+        $('kal-modal-x').focus();
+    }
+
+    function tutupModal() {
+        if (modal.classList.contains('hidden')) return;
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+        document.documentElement.classList.remove('overflow-hidden');
+        if (pemicu) pemicu.focus();
+    }
+
+    document.querySelectorAll('.kal-sel-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            terpilih = btn.dataset.tanggal;
+            tandaiSel();
+            tampilkanAgenda();
+            // Popup hanya bila hari itu memang punya agenda; hari kosong cukup ditandai.
+            if (DATA[terpilih] && DATA[terpilih].events.length) bukaModal(terpilih, btn);
+        });
+    });
+
+    modal.addEventListener('click', (e) => {
+        if (e.target.closest('[data-kal-tutup]')) tutupModal();
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') tutupModal();
+    });
+
+    tandaiSel();
+    tampilkanAgenda();
+})();
+</script>
